@@ -60,15 +60,18 @@ namespace SepM.Physics {
             return m_objects.FindAll(o => o.Coll == null ? false : o.Coll.InLayers(layers)).ToArray();
         }
 
-        private GameObject FindGameObjectById(ulong instanceId){
-            UnityEngine.GameObject[] all = GameObject.FindObjectsByType<GameObject>(FindObjectsSortMode.None);
-            for (int i = 0; i < all.Length; i++)
-            {
-                if (EntityId.ToULong(all[i].GetEntityId()) == instanceId)
-                {
-                    return all[i];
-                }
+        // Scanning every scene object costs O(scene size), so it runs at most once per restore and only on a miss
+        private GameObject FindGameObjectById(ulong instanceId, Dictionary<ulong, GameObject> known, ref Dictionary<ulong, GameObject> sceneIndex){
+            if (known.TryGetValue(instanceId, out GameObject go))
+                return go;
+            if (sceneIndex == null) {
+                GameObject[] all = GameObject.FindObjectsByType<GameObject>(FindObjectsSortMode.None);
+                sceneIndex = new Dictionary<ulong, GameObject>(all.Length);
+                for (int i = 0; i < all.Length; i++)
+                    sceneIndex[EntityId.ToULong(all[i].GetEntityId())] = all[i];
             }
+            if (sceneIndex.TryGetValue(instanceId, out go))
+                return go;
             Debug.LogWarning($"Could not find an object or component in the scene with the ID: {instanceId}.");
             return null;
         }
@@ -445,13 +448,18 @@ namespace SepM.Physics {
             // Keep track of current GameObjects
             var oldGameObjects = objectsMap.Values;
             // Create a new map to populate
+            var knownGameObjects = new Dictionary<ulong, GameObject>(objectsMap.Count);
+            foreach (GameObject known in oldGameObjects)
+                if (known != null)
+                    knownGameObjects[EntityId.ToULong(known.GetEntityId())] = known;
+            Dictionary<ulong, GameObject> sceneIndex = null;
             objectsMap = new Dictionary<uint, GameObject>();
             // Read down the data for each object
             for (int i = 0; i < objectsMapLength; i++)
             {
                 uint poId = br.ReadUInt32();
                 ulong goId = br.ReadUInt64();
-                GameObject go = FindGameObjectById(goId);
+                GameObject go = FindGameObjectById(goId, knownGameObjects, ref sceneIndex);
                 if (go is null)
                 {
                     go = CreateGameObjectForPhysObject(poId);
