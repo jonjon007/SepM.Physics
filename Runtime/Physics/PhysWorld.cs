@@ -95,19 +95,17 @@ namespace SepM.Physics {
                 m_objectsById.Clear();
             }
             else if(p.Length > 0){
-                // Clear the given physObjects
-                var physObjectIds = p.Select(p => p.InstanceId);
-                var kvpsToClean = objectsMap.Where(kvp => physObjectIds.Contains(kvp.Key)).ToList();
-
-                if (Application.isEditor) kvpsToClean.ForEach(kvp => GameObject.DestroyImmediate(kvp.Value));
-                else kvpsToClean.ForEach(kvp => GameObject.Destroy(kvp.Value));
-
-                kvpsToClean.ForEach(kvp => {
-                    objectsMap.Remove(kvp.Key);
-                    var physObjToRemove = m_objects.First(k => k.InstanceId == kvp.Key);
-                    m_objects.Remove(physObjToRemove);
-                    m_objectsById.Remove(kvp.Key);
-                });
+                // Objects added with AddObject have no GameObject, so removal can't be keyed on objectsMap
+                var physObjectIds = new HashSet<uint>(p.Select(o => o.InstanceId));
+                foreach (uint id in physObjectIds) {
+                    if (objectsMap.TryGetValue(id, out GameObject go)) {
+                        if (Application.isEditor) GameObject.DestroyImmediate(go);
+                        else GameObject.Destroy(go);
+                        objectsMap.Remove(id);
+                    }
+                    m_objectsById.Remove(id);
+                }
+                m_objects.RemoveAll(o => physObjectIds.Contains(o.InstanceId));
             }
 
             // No need to clear solvers

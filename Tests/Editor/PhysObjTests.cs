@@ -16,6 +16,22 @@ partial class PhysObjTests
     }
 
     [Test]
+    public void CleanUp_RemovesAnObjectWithoutAGameObject(){
+        PhysObject kept = new PhysObject(id: world.IncrementIDCounter());
+        PhysObject removed = new PhysObject(id: world.IncrementIDCounter());
+        world.AddObject(kept);
+        world.AddObject(removed);
+
+        world.CleanUp(removed);
+
+        // Both the id lookup and the serialized list must drop it
+        Assert.IsNull(world.GetPhysObjectById(removed.InstanceId));
+        Assert.AreEqual(-1, world.GetPhysObjectIndexById(removed.InstanceId));
+        Assert.AreSame(kept, world.GetPhysObjectById(kept.InstanceId));
+        Assert.AreEqual(0, world.GetPhysObjectIndexById(kept.InstanceId));
+    }
+
+    [Test]
     public void TestCollisionMatrixDefault(){
         CollisionMatrix matrix = new CollisionMatrix();
         bool result = matrix.CanLayersCollide(Constants.coll_layers.player, Constants.coll_layers.player);
