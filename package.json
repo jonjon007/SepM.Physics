@@ -1,7 +1,7 @@
 {
   "name": "com.sepm.physics",
   "displayName": "SepM Physics",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "unity": "6000.6",
   "unityRelease": "3f1",
   "description": "Fixed-point physics based using danielmansson's FixedPoint library.",
