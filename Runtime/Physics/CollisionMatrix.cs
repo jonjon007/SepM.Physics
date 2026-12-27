@@ -64,7 +64,8 @@ public class CollisionMatrix : Serial
             for (int i = 0; i < matrix_len; i++)
             {
                 int arr_len = br.ReadInt32();
-                matrix[i] = new bool[arr_len];
+                if (matrix[i] == null || matrix[i].Length != arr_len)
+                    matrix[i] = new bool[arr_len];
                 for (int j = 0; j < matrix_len; j++)
                 {
                     matrix[i][j] = br.ReadBoolean();

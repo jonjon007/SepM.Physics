@@ -359,6 +359,12 @@ namespace SepM.Physics {
             }
         }
 
+        // Reusable buffers so per-frame saves and rollback restores don't allocate
+        private readonly List<uint> _mapKeyBuf = new List<uint>();
+        private readonly List<GameObject> _oldGameObjects = new List<GameObject>();
+        private readonly Dictionary<ulong, GameObject> _knownGameObjects = new Dictionary<ulong, GameObject>();
+        private readonly HashSet<GameObject> _restoredGameObjects = new HashSet<GameObject>();
+
         public void Serialize(BinaryWriter bw)
         {
         //physObject and physTransform IDs
@@ -375,18 +381,18 @@ namespace SepM.Physics {
                 collisions[i].Serialize(bw);
         //objectsMap
             // Filter out destroyed GameObjects before serializing
-            var validMapEntries = objectsMap.Where(kvp => kvp.Value != null).ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
-            bw.Write(validMapEntries.Count);
-            // Write each tuple's PhysObject id and GameObject id
-            List<uint> mapKeys = validMapEntries.Keys.ToList();
+            _mapKeyBuf.Clear();
+            foreach (var kvp in objectsMap)
+                if (kvp.Value != null) _mapKeyBuf.Add(kvp.Key);
+            bw.Write(_mapKeyBuf.Count);
             // Sort for deterministic ordering
-            mapKeys.Sort();
-            foreach (uint id in mapKeys)
+            _mapKeyBuf.Sort();
+            foreach (uint id in _mapKeyBuf)
             {
                 // Write PhysObject ID
                 bw.Write(id);
                 // Write GameObject ID
-                bw.Write(EntityId.ToULong(validMapEntries[id].GetEntityId()));
+                bw.Write(EntityId.ToULong(objectsMap[id].GetEntityId()));
             }
         //collisionMatrix
             collisionMatrix.Serialize(bw);
@@ -414,30 +420,25 @@ namespace SepM.Physics {
             m_objectsById.Clear();
             for (int i = 0; i < m_objects.Count; i++)
                 m_objectsById[m_objects[i].InstanceId] = m_objects[i];
-            // Assign each object's Transform's parents; may be a bit slow
+            // Assign each object's Transform's parents; a PhysObject and its Transform share an ID
+            for (int i = 0; i < m_objects.Count; i++)
             {
-                PhysTransform[] transforms = m_objects.Select(o => o.Transform).ToArray();
-                foreach (PhysTransform t in transforms)
-                {
-                    if (t.m_parent_id != 0)
-                    {
-                        PhysTransform parentFound = transforms.FirstOrDefault(other => other.InstanceId == t.m_parent_id);
-                        if (parentFound != null)
-                            t.SetParent(parentFound);
-                        else
-                            Debug.LogError($"Can't find PhysTransform parent with ID: {t.InstanceId}!");
-                    }
-                }
+                PhysTransform t = m_objects[i].Transform;
+                if (t.m_parent_id == 0) continue;
+                if (m_objectsById.TryGetValue(t.m_parent_id, out PhysObject parent))
+                    t.SetParent(parent.Transform);
+                else
+                    Debug.LogError($"Can't find PhysTransform parent with ID: {t.m_parent_id}!");
             }
         //m_solvers
             // Don't serialize
         //collisions
             int collisions_count = br.ReadInt32();
-            // Create a new list if the counts aren't the same
-            if (collisions_count != collisions.Count)
-            {
-                collisions = new List<PhysCollision>(new PhysCollision[collisions_count]);
-            }
+            // Resize in place; every entry is overwritten below
+            if (collisions.Count > collisions_count)
+                collisions.RemoveRange(collisions_count, collisions.Count - collisions_count);
+            while (collisions.Count < collisions_count)
+                collisions.Add(default);
             // Read down the data for each object
             for (int i = 0; i < collisions_count; i++)
             {
@@ -446,32 +447,35 @@ namespace SepM.Physics {
         //objectsMap
             int objectsMapLength = br.ReadInt32();
             // Keep track of current GameObjects
-            var oldGameObjects = objectsMap.Values;
-            // Create a new map to populate
-            var knownGameObjects = new Dictionary<ulong, GameObject>(objectsMap.Count);
-            foreach (GameObject known in oldGameObjects)
-                if (known != null)
-                    knownGameObjects[EntityId.ToULong(known.GetEntityId())] = known;
+            _oldGameObjects.Clear();
+            _knownGameObjects.Clear();
+            _restoredGameObjects.Clear();
+            foreach (GameObject old in objectsMap.Values)
+            {
+                _oldGameObjects.Add(old);
+                if (old != null)
+                    _knownGameObjects[EntityId.ToULong(old.GetEntityId())] = old;
+            }
             Dictionary<ulong, GameObject> sceneIndex = null;
-            objectsMap = new Dictionary<uint, GameObject>();
+            objectsMap.Clear();
             // Read down the data for each object
             for (int i = 0; i < objectsMapLength; i++)
             {
                 uint poId = br.ReadUInt32();
                 ulong goId = br.ReadUInt64();
-                GameObject go = FindGameObjectById(goId, knownGameObjects, ref sceneIndex);
+                GameObject go = FindGameObjectById(goId, _knownGameObjects, ref sceneIndex);
                 if (go is null)
                 {
                     go = CreateGameObjectForPhysObject(poId);
                 }
                 objectsMap.Add(poId, go);
+                _restoredGameObjects.Add(go);
             }
 
-            var orphanedGameObjects = oldGameObjects.Except(objectsMap.Values);
-
             // Destroy any old game objects
-            foreach (GameObject go in orphanedGameObjects)
+            foreach (GameObject go in _oldGameObjects)
             {
+                if (!_restoredGameObjects.Add(go)) continue;
                 Debug.LogWarning($"Found orphaned GameObject with ID {EntityId.ToULong(go.GetEntityId())}");
                 if (Application.isEditor) GameObject.DestroyImmediate(go);
                 else GameObject.Destroy(go);
